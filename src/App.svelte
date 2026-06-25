@@ -8,7 +8,9 @@
     ChevronRight, 
     FileText, 
     Lightbulb, 
-    HelpCircle 
+    HelpCircle,
+    Mic,
+    MicOff
   } from "lucide-svelte";
   
   import { PRESETS, parseTextToMindMap } from "./lib/MindMapParser.js";
@@ -20,8 +22,18 @@
   let activePresetKey = "fotosintese";
   let inputText = PRESETS.fotosintese.text;
   let tree = null;
+  
+  // Interactive nodes sync
   let selectedNode = null;
+  let selectedNodeId = "root";
   let errorMsg = "";
+
+  // Main voice dictation state
+  let isListeningMain = false;
+  let recognitionMain;
+
+  // Bind selectedNodeId reactively to selectedNode
+  $: selectedNodeId = selectedNode ? selectedNode.id : "root";
 
   // Bind theme class to document element reactively
   $: if (typeof document !== "undefined") {
@@ -71,6 +83,56 @@
     }
   }
 
+  // Main voice dictation
+  function toggleSpeechMain() {
+    if (isListeningMain) {
+      if (recognitionMain) recognitionMain.stop();
+      isListeningMain = false;
+      return;
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert("O Reconhecimento de voz não é suportado neste navegador. Recomendamos o Google Chrome ou Microsoft Edge.");
+      return;
+    }
+
+    try {
+      recognitionMain = new SpeechRecognition();
+      recognitionMain.lang = "pt-BR";
+      recognitionMain.continuous = false;
+      recognitionMain.interimResults = false;
+
+      recognitionMain.onstart = () => {
+        isListeningMain = true;
+      };
+
+      recognitionMain.onerror = (e) => {
+        console.error("Speech Recognition Main Error:", e);
+        isListeningMain = false;
+      };
+
+      recognitionMain.onend = () => {
+        isListeningMain = false;
+      };
+
+      recognitionMain.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        if (transcript) {
+          inputText = inputText 
+            ? inputText.trim() + " " + transcript 
+            : transcript;
+          handleTextChange();
+        }
+      };
+
+      recognitionMain.start();
+    } catch (err) {
+      console.error(err);
+      isListeningMain = false;
+    }
+  }
+
   // Detail panel handlers
   function handleSelectNode(node) {
     selectedNode = node;
@@ -103,6 +165,116 @@
     // Update selectedNode state to show the saved edits
     if (selectedNode && selectedNode.id === nodeId) {
       selectedNode = { ...selectedNode, details: newDetails };
+    }
+  }
+
+  // Select node by ID (for connections navigation inside detail panel)
+  function handleSelectNodeById(nodeId) {
+    function findNode(currentNode) {
+      if (currentNode.id === nodeId) return currentNode;
+      if (currentNode.children) {
+        for (const child of currentNode.children) {
+          const found = findNode(child);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+    const result = findNode(tree);
+    if (result) {
+      selectedNode = result;
+    }
+  }
+
+  // Add child concept
+  function handleAddSubnode(parentId, label, details) {
+    if (!tree) return;
+    
+    const uniqueId = `node-${Date.now()}`;
+    
+    function recurse(currentNode) {
+      if (currentNode.id === parentId) {
+        if (!currentNode.children) currentNode.children = [];
+        currentNode.children.push({
+          id: uniqueId,
+          label,
+          details: details || "",
+          color: currentNode.color || "#8b5cf6",
+          children: []
+        });
+        return true;
+      }
+      if (currentNode.children) {
+        for (const child of currentNode.children) {
+          if (recurse(child)) return true;
+        }
+      }
+      return false;
+    }
+
+    recurse(tree);
+    tree = { ...tree }; // trigger reactivity
+    
+    // Force refresh selected node reference to propagate state to panel
+    if (selectedNode && selectedNode.id === parentId) {
+      selectedNode = { ...selectedNode };
+    }
+  }
+
+  // Delete node and its branches
+  function handleDeleteNode(nodeId) {
+    if (!tree) return;
+    if (tree.id === nodeId) return;
+
+    function recurse(currentNode) {
+      if (currentNode.children) {
+        const idx = currentNode.children.findIndex(child => child.id === nodeId);
+        if (idx !== -1) {
+          currentNode.children.splice(idx, 1);
+          return true;
+        }
+        for (const child of currentNode.children) {
+          if (recurse(child)) return true;
+        }
+      }
+      return false;
+    }
+
+    recurse(tree);
+    tree = { ...tree }; // trigger reactivity
+    selectedNode = null; // Close panel
+  }
+
+  // Change branch color (propagates down the hierarchy)
+  function handleChangeColor(nodeId, newColor) {
+    if (!tree) return;
+
+    function setBranchColor(node, color) {
+      node.color = color;
+      if (node.children) {
+        node.children.forEach(child => setBranchColor(child, color));
+      }
+    }
+
+    function recurse(currentNode) {
+      if (currentNode.id === nodeId) {
+        setBranchColor(currentNode, newColor);
+        return true;
+      }
+      if (currentNode.children) {
+        for (const child of currentNode.children) {
+          if (recurse(child)) return true;
+        }
+      }
+      return false;
+    }
+
+    recurse(tree);
+    tree = { ...tree }; // trigger reactivity
+    
+    // Update selectedNode state
+    if (selectedNode && selectedNode.id === nodeId) {
+      selectedNode = { ...selectedNode, color: newColor };
     }
   }
 </script>
@@ -162,9 +334,27 @@
 
       <!-- Text Inputs area -->
       <div class="text-area-container">
-        <h4 class="section-title">
-          <FileText size={14} />
-          <span>Texto ou Anotações</span>
+        <h4 class="section-title" style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <FileText size={14} />
+            <span>Texto ou Anotações</span>
+          </div>
+          
+          <!-- Mic dictate button -->
+          <button 
+            class="sidebar-mic-btn"
+            class:listening={isListeningMain}
+            on:click={toggleSpeechMain}
+            title={isListeningMain ? "Ouvindo... Clique para pausar" : "Falar texto por voz"}
+            type="button"
+          >
+            {#if isListeningMain}
+              <MicOff size={12} />
+              <span class="sidebar-pulse-ring"></span>
+            {:else}
+              <Mic size={12} />
+            {/if}
+          </button>
         </h4>
         
         <textarea 
@@ -218,6 +408,7 @@ Planeta Terra
         {tree} 
         {isDarkMode} 
         onSelectNode={handleSelectNode} 
+        bind:selectedNodeId
       />
     {/if}
 
@@ -225,10 +416,76 @@ Planeta Terra
     {#if selectedNode}
       <NodeDetailPanel 
         {selectedNode} 
+        {tree}
         {isDarkMode}
         onClose={handleCloseDetails} 
         onSaveDetails={handleSaveDetails}
+        onSelectNodeById={handleSelectNodeById}
+        onAddSubnode={handleAddSubnode}
+        onDeleteNode={handleDeleteNode}
+        onChangeColor={handleChangeColor}
       />
     {/if}
   </main>
 </div>
+
+<style>
+  .sidebar-mic-btn {
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+    color: var(--text-secondary);
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    position: relative;
+    transition: all 0.2s ease;
+    padding: 0;
+  }
+  
+  :global(.light-theme) .sidebar-mic-btn {
+    background: rgba(0, 0, 0, 0.03);
+    border-color: rgba(0, 0, 0, 0.05);
+    color: var(--text-secondary);
+  }
+  
+  .sidebar-mic-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--text-primary);
+  }
+  
+  :global(.light-theme) .sidebar-mic-btn:hover {
+    background: rgba(0, 0, 0, 0.07);
+  }
+  
+  .sidebar-mic-btn.listening {
+    background: #ef4444;
+    border-color: #ef4444;
+    color: white !important;
+    box-shadow: 0 0 8px rgba(239, 68, 68, 0.4);
+  }
+  
+  .sidebar-pulse-ring {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    border: 1.5px solid #ef4444;
+    animation: sidebarPulse 1.4s infinite;
+    box-sizing: border-box;
+  }
+  
+  @keyframes sidebarPulse {
+    0% {
+      transform: scale(1);
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1.6);
+      opacity: 0;
+    }
+  }
+</style>

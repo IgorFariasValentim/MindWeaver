@@ -30,7 +30,7 @@
   // Reactivity states
   let simNodes = [];
   let simLinks = [];
-  let selectedNodeId = "root";
+  export let selectedNodeId = "root";
   let isPhysicsEnabled = true;
   let isFlowAnimated = true;
   let searchQuery = "";
