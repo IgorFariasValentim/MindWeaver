@@ -1,0 +1,234 @@
+<script>
+  import { onMount } from "svelte";
+  import { 
+    Brain, 
+    Sun, 
+    Moon, 
+    Sparkles, 
+    ChevronRight, 
+    FileText, 
+    Lightbulb, 
+    HelpCircle 
+  } from "lucide-svelte";
+  
+  import { PRESETS, parseTextToMindMap } from "./lib/MindMapParser.js";
+  import MindMapCanvas from "./lib/MindMapCanvas.svelte";
+  import NodeDetailPanel from "./lib/NodeDetailPanel.svelte";
+
+  // App state
+  let isDarkMode = true;
+  let activePresetKey = "fotosintese";
+  let inputText = PRESETS.fotosintese.text;
+  let tree = null;
+  let selectedNode = null;
+  let errorMsg = "";
+
+  // Bind theme class to document element reactively
+  $: if (typeof document !== "undefined") {
+    if (isDarkMode) {
+      document.documentElement.classList.remove("light-theme");
+    } else {
+      document.documentElement.classList.add("light-theme");
+    }
+  }
+
+  // Initial parse on mount
+  onMount(() => {
+    generateMindMap();
+  });
+
+  // Parse text input to construct the hierarchical structure
+  function generateMindMap() {
+    try {
+      errorMsg = "";
+      const result = parseTextToMindMap(inputText);
+      
+      if (!result) {
+        errorMsg = "Por favor, insira um texto válido para gerar o mapa mental.";
+        return;
+      }
+      
+      tree = result;
+      selectedNode = null; // Clear detail panel on new generation
+    } catch (e) {
+      console.error(e);
+      errorMsg = "Erro ao processar o texto. Tente simplificar a estrutura ou parágrafos.";
+    }
+  }
+
+  // Load predefined presets
+  function loadPreset(key) {
+    activePresetKey = key;
+    inputText = PRESETS[key].text;
+    generateMindMap();
+  }
+
+  // Handle custom manual text area change
+  function handleTextChange() {
+    // If text diverges from active preset, remove active highlight
+    if (activePresetKey && inputText !== PRESETS[activePresetKey].text) {
+      activePresetKey = null;
+    }
+  }
+
+  // Detail panel handlers
+  function handleSelectNode(node) {
+    selectedNode = node;
+  }
+
+  function handleCloseDetails() {
+    selectedNode = null;
+  }
+
+  // Edit details of node and update recursively
+  function handleSaveDetails(nodeId, newDetails) {
+    if (!tree) return;
+
+    function recurse(currentNode) {
+      if (currentNode.id === nodeId) {
+        currentNode.details = newDetails;
+        return true;
+      }
+      if (currentNode.children) {
+        for (const child of currentNode.children) {
+          if (recurse(child)) return true;
+        }
+      }
+      return false;
+    }
+
+    recurse(tree);
+    tree = { ...tree }; // trigger reactivity
+    
+    // Update selectedNode state to show the saved edits
+    if (selectedNode && selectedNode.id === nodeId) {
+      selectedNode = { ...selectedNode, details: newDetails };
+    }
+  }
+</script>
+
+<!-- Header bar -->
+<header>
+  <div class="brand">
+    <div class="brand-icon">
+      <Brain size={22} />
+    </div>
+    <span class="brand-title">MindWeaver</span>
+  </div>
+
+  <div class="header-actions">
+    <button 
+      class="theme-toggle-btn" 
+      on:click={() => isDarkMode = !isDarkMode} 
+      title={isDarkMode ? "Ativar Modo Claro" : "Ativar Modo Escuro"}
+    >
+      {#if isDarkMode}
+        <Sun size={18} />
+      {:else}
+        <Moon size={18} />
+      {/if}
+    </button>
+  </div>
+</header>
+
+<!-- Main workspace -->
+<div class="workspace">
+  <!-- Left control sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-scrollable">
+      
+      <!-- Presets Selector -->
+      <div>
+        <h4 class="section-title">
+          <Lightbulb size={14} />
+          <span>Presets para Demonstrar</span>
+        </h4>
+        <div class="presets-grid">
+          {#each Object.keys(PRESETS) as key}
+            <button 
+              class="preset-card" 
+              class:active={activePresetKey === key}
+              on:click={() => loadPreset(key)}
+            >
+              <div class="preset-info">
+                <span class="preset-name">{PRESETS[key].title}</span>
+                <span class="preset-desc">Ver mapa mental estruturado</span>
+              </div>
+              <ChevronRight class="preset-icon" size={14} />
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <!-- Text Inputs area -->
+      <div class="text-area-container">
+        <h4 class="section-title">
+          <FileText size={14} />
+          <span>Texto ou Anotações</span>
+        </h4>
+        
+        <textarea 
+          class="input-text-area"
+          bind:value={inputText}
+          on:input={handleTextChange}
+          placeholder="Cole seu texto aqui ou monte uma lista identada..."
+          rows={11}
+          aria-label="Texto de entrada para o mapa mental"
+        ></textarea>
+        
+        {#if errorMsg}
+          <div style="color: #ef4444; font-size: 11px; margin-top: 6px; font-weight: 500;">
+            {errorMsg}
+          </div>
+        {/if}
+      </div>
+
+      <!-- Action trigger button -->
+      <button class="btn-generate" on:click={generateMindMap}>
+        <Sparkles size={16} />
+        <span>Gerar Mapa Mental</span>
+      </button>
+
+      <!-- Advanced Tips -->
+      <div class="tips-card">
+        <div class="tips-title">
+          <HelpCircle size={12} style="display: inline; vertical-align: middle; margin-right: 4px;" />
+          <span>Dicas & Formatos Suportados</span>
+        </div>
+        <ul class="tips-list">
+          <li><strong>Texto corrido:</strong> Escreva parágrafos normais. A inteligência do app detecta os sujeitos e ações automaticamente.</li>
+          <li><strong>Listas organizadas (Markdown):</strong> Use recuos de espaços ou tabulações para desenhar hierarquias precisas:
+            <pre style="font-family: var(--mono-font); font-size: 9.5px; margin-top: 4px; background: rgba(0,0,0,0.15); padding: 4px 6px; border-radius: 4px; color: var(--text-secondary);">
+Planeta Terra
+ - Continente Americano
+   - Brasil: Capital Brasília
+ - Continente Europeu</pre>
+          </li>
+          <li><strong>Interativo:</strong> Arraste nós com o mouse, amplie a tela com a roda do mouse e clique nos círculos <code style="font-family: var(--mono-font); color: var(--accent-purple);">+</code> / <code style="font-family: var(--mono-font); color: var(--accent-purple);">-</code> para expandir/recolher subcategorias!</li>
+        </ul>
+      </div>
+
+    </div>
+  </aside>
+
+  <!-- Right canvas visualizer -->
+  <main class="canvas-wrapper">
+    {#if tree}
+      <MindMapCanvas 
+        {tree} 
+        {isDarkMode} 
+        onSelectNode={handleSelectNode} 
+      />
+    {/if}
+
+    <!-- Slide-in Details sidebar -->
+    {#if selectedNode}
+      <NodeDetailPanel 
+        {selectedNode} 
+        {isDarkMode}
+        onClose={handleCloseDetails} 
+        onSaveDetails={handleSaveDetails}
+      />
+    {/if}
+  </main>
+</div>
