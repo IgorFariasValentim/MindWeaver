@@ -6,6 +6,8 @@
     Moon, 
     Sparkles, 
     ChevronRight, 
+    Download,
+    FileCode2,
     FileText, 
     Lightbulb, 
     HelpCircle,
@@ -44,10 +46,78 @@
     }
   }
 
-  // Initial parse on mount
+  const STORAGE_KEY = "mindweaver_state_v1";
+
+  // Initial parse on mount (with localStorage restore)
   onMount(() => {
+    try {
+      const savedRaw = localStorage.getItem(STORAGE_KEY);
+      if (savedRaw) {
+        const saved = JSON.parse(savedRaw);
+        if (typeof saved.isDarkMode === "boolean") isDarkMode = saved.isDarkMode;
+        if (typeof saved.inputText === "string") inputText = saved.inputText;
+        if (saved.activePresetKey !== undefined) activePresetKey = saved.activePresetKey;
+        if (saved.tree && saved.tree.label) {
+          tree = saved.tree;
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage corruption
+    }
     generateMindMap();
   });
+
+  // Persist changes automatically
+  $: if (typeof localStorage !== "undefined" && tree) {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ isDarkMode, activePresetKey, inputText, tree })
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  function treeToMarkdown(node, depth = 0) {
+    const indent = "  ".repeat(depth);
+    const prefix = depth === 0 ? "# " : `${indent}- `;
+    const details = node.details ? ` — ${node.details}` : "";
+    let out = `${prefix}${node.label}${details}\n`;
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        out += treeToMarkdown(child, depth + 1);
+      }
+    }
+    return out;
+  }
+
+  function downloadTextFile(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function exportAsMarkdown() {
+    if (!tree) return;
+    downloadTextFile("mindweaver-mapa.md", treeToMarkdown(tree), "text/markdown;charset=utf-8");
+  }
+
+  function exportAsJson() {
+    if (!tree) return;
+    downloadTextFile("mindweaver-mapa.json", JSON.stringify(tree, null, 2), "application/json;charset=utf-8");
+  }
+
+  function handleWindowKeydown(e) {
+    if (e.key === "Escape" && selectedNode) {
+      handleCloseDetails();
+    }
+  }
 
   // Parse text input to construct the hierarchical structure
   function generateMindMap() {
@@ -279,6 +349,8 @@
   }
 </script>
 
+<svelte:window on:keydown={handleWindowKeydown} />
+
 <!-- Header bar -->
 <header>
   <div class="brand">
@@ -288,11 +360,34 @@
     <span class="brand-title">MindWeaver</span>
   </div>
 
-  <div class="header-actions">
+  <div class="header-actions" style="display: flex; align-items: center; gap: 8px;">
+    <button
+      class="theme-toggle-btn"
+      on:click={exportAsMarkdown}
+      disabled={!tree}
+      title="Exportar mapa mental como Markdown (.md)"
+      aria-label="Exportar como Markdown"
+      style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; width: auto; padding: 0 10px;"
+    >
+      <Download size={15} />
+      <span>.MD</span>
+    </button>
+    <button
+      class="theme-toggle-btn"
+      on:click={exportAsJson}
+      disabled={!tree}
+      title="Exportar estrutura como JSON (.json)"
+      aria-label="Exportar como JSON"
+      style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; width: auto; padding: 0 10px;"
+    >
+      <FileCode2 size={15} />
+      <span>.JSON</span>
+    </button>
     <button 
       class="theme-toggle-btn" 
       on:click={() => isDarkMode = !isDarkMode} 
       title={isDarkMode ? "Ativar Modo Claro" : "Ativar Modo Escuro"}
+      aria-label={isDarkMode ? "Ativar Modo Claro" : "Ativar Modo Escuro"}
     >
       {#if isDarkMode}
         <Sun size={18} />
@@ -361,7 +456,13 @@
           class="input-text-area"
           bind:value={inputText}
           on:input={handleTextChange}
-          placeholder="Cole seu texto aqui ou monte uma lista identada..."
+          on:keydown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+              e.preventDefault();
+              generateMindMap();
+            }
+          }}
+          placeholder="Cole seu texto aqui ou monte uma lista identada... (Ctrl+Enter para gerar)"
           rows={11}
           aria-label="Texto de entrada para o mapa mental"
         ></textarea>
